@@ -9,7 +9,7 @@ Reads the Silver Hudi tables and writes three Gold Hudi tables with Spark SQL:
 
 Rules from the cahier des charges and Mohamed's handover notes:
 - A build is a success/failure only when `conclusion IN ('success','failure')`.
-  `cancelled`, `action_required` and `startup_failure` are excluded from rates.
+  Other conclusions, including NULL for pending runs, are counted as excluded.
 - A finished run's duration is the span of its jobs (first job start -> last
   job end, from silver_tests); `updated_at - started_at` is only a fallback
   because GitHub touches `updated_at` long after a run ends. Outliers above
@@ -45,7 +45,7 @@ SELECT
     SUM(CASE WHEN conclusion = 'success' THEN 1 ELSE 0 END) AS successes,
     SUM(CASE WHEN conclusion = 'failure' THEN 1 ELSE 0 END) AS failures,
     SUM(CASE WHEN conclusion IN ('success', 'failure') THEN 1 ELSE 0 END) AS total_completed,
-    SUM(CASE WHEN conclusion NOT IN ('success', 'failure') THEN 1 ELSE 0 END) AS excluded_runs,
+    SUM(CASE WHEN conclusion IN ('success', 'failure') THEN 0 ELSE 1 END) AS excluded_runs,
     ROUND(
         SUM(CASE WHEN conclusion = 'success' THEN 1 ELSE 0 END) /
         NULLIF(SUM(CASE WHEN conclusion IN ('success', 'failure') THEN 1 ELSE 0 END), 0),
@@ -61,7 +61,7 @@ SELECT
     COUNT(*) AS total_runs,
     SUM(CASE WHEN conclusion = 'success' THEN 1 ELSE 0 END) AS successes,
     SUM(CASE WHEN conclusion = 'failure' THEN 1 ELSE 0 END) AS failures,
-    SUM(CASE WHEN conclusion NOT IN ('success', 'failure') THEN 1 ELSE 0 END) AS excluded_runs,
+    SUM(CASE WHEN conclusion IN ('success', 'failure') THEN 0 ELSE 1 END) AS excluded_runs,
     ROUND(
         SUM(CASE WHEN conclusion = 'success' THEN 1 ELSE 0 END) /
         NULLIF(SUM(CASE WHEN conclusion IN ('success', 'failure') THEN 1 ELSE 0 END), 0),
