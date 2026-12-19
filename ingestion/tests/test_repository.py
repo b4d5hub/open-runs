@@ -41,6 +41,40 @@ class RepositoryTests(unittest.TestCase):
         path = ".github/workflows/check.yml"
         self.assertEqual(transform_build({"id": 1, "name": None, "path": path})["workflow"], path)
 
+    def test_repeated_job_is_rejected_before_it_is_yielded(self):
+        pages = [
+            ({"jobs": [{"id": 1}, {"id": 2}]}, {"has_next": True}),
+            ({"jobs": [{"id": 2}, {"id": 3}]}, {"has_next": False}),
+        ]
+        with patch.object(github, "list_workflow_run_jobs", side_effect=pages):
+            jobs = github.iter_jobs(42, 7)
+            self.assertEqual(next(jobs), {"id": 1})
+            self.assertEqual(next(jobs), {"id": 2})
+            with self.assertRaisesRegex(RuntimeError, "run 42, attempt 7: duplicate job ID 2"):
+                next(jobs)
+
+    def test_empty_job_page_is_only_valid_at_the_end(self):
+        pages = [
+            ({"jobs": []}, {"has_next": False}),
+            ({"jobs": []}, {"has_next": True}),
+            ({"jobs": [{"id": 1}]}, {"has_next": False}),
+        ]
+        with patch.object(github, "list_workflow_run_jobs", side_effect=pages) as fetch:
+            self.assertEqual(list(github.iter_jobs(42, 7)), [])
+            with self.assertRaisesRegex(RuntimeError, "empty job page"):
+                list(github.iter_jobs(42, 7))
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_job_order_and_seen_ids_are_local_to_each_call(self):
+        pages = [
+            ({"jobs": [{"id": 3}, {"id": 1}]}, {"has_next": True}),
+            ({"jobs": [{"id": 2}]}, {"has_next": False}),
+        ]
+        with patch.object(github, "list_workflow_run_jobs", side_effect=pages * 2) as fetch:
+            for _ in range(2):
+                self.assertEqual([job["id"] for job in github.iter_jobs(42, 7)], [3, 1, 2])
+            self.assertEqual([call.kwargs["page"] for call in fetch.call_args_list], [1, 2, 1, 2])
+
     def test_busy_day_has_no_gap_at_noon(self):
         start = datetime(2026, 1, 1, tzinfo=timezone.utc)
         runs = [{"id": i, "created_at": f"2026-01-01T{stamp}Z"}
