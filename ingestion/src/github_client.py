@@ -369,12 +369,23 @@ def discover_deployments(start, scan_start):
 
 
 def iter_jobs(run_id, attempt):
+    seen_ids = set()
     page = 1
     while True:
         data, metadata = list_workflow_run_jobs(
             run_id, attempt, per_page=100, page=page
         )
-        yield from data["jobs"]
+        jobs = data["jobs"]
+        if not jobs and metadata["has_next"]:
+            raise RuntimeError(
+                f"run {run_id}, attempt {attempt}: empty job page {page} with more pages reported"
+            )
+        for job in jobs:
+            job_id = job["id"]
+            if job_id in seen_ids:
+                raise RuntimeError(f"run {run_id}, attempt {attempt}: duplicate job ID {job_id}")
+            seen_ids.add(job_id)
+            yield job
         if not metadata["has_next"]:
             return
         page += 1
