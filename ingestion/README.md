@@ -39,6 +39,12 @@ docker compose stop github-collector
 docker compose up -d kafka kafka-topics-init kafka-ui
 ```
 
+Check first that `GITHUB_TOKEN` can read workflow runs and deployments. This makes one small request per endpoint and needs no Kafka or SQLite. It returns exit code 0 only when both checks succeed.
+
+```sh
+python ingestion/src/main.py --check-access
+```
+
 Choose one command. Each mode publishes to Kafka and writes local SQLite state.
 
 ```sh
