@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import github_client as github
 import producer
+import requests
 import state
 from transformer import parse_time, transform_build, transform_deployment, transform_job
 
@@ -214,6 +215,46 @@ def backfill(args):
             batch += 1
 
 
+def describe_access_error(error):
+    """Explain a failed check without repeating the request, its headers or the token."""
+    if isinstance(error, requests.exceptions.HTTPError):
+        status = error.response.status_code
+        if status == 401:
+            return "access denied (HTTP 401). GITHUB_TOKEN is invalid or expired."
+        if status == 403:
+            return "access denied (HTTP 403). GITHUB_TOKEN lacks the permission or is rate limited."
+        if status == 404:
+            return (
+                "repository unavailable (HTTP 404). Check GITHUB_OWNER and GITHUB_REPO, "
+                "and that GITHUB_TOKEN can read this repository."
+            )
+        return f"GitHub returned HTTP {status}."
+    # A body that is not JSON raises a ValueError that is also a RequestException.
+    if isinstance(error, ValueError):
+        return "unexpected response, not JSON."
+    return f"network error ({type(error).__name__})."
+
+
+def check_access():
+    """Request one result per endpoint, so a missing permission shows up before a backfill."""
+    if not os.getenv("GITHUB_TOKEN", "").strip():
+        print("GITHUB_TOKEN is missing. Check your .env file.", file=sys.stderr)
+        return False
+    success = True
+    for name, request in (
+        ("Workflow runs", github.list_workflow_runs),
+        ("Deployments", github.list_deployments),
+    ):
+        try:
+            request(per_page=1)
+        except (requests.exceptions.RequestException, ValueError) as error:
+            print(f"{name}: {describe_access_error(error)}", file=sys.stderr)
+            success = False
+        else:
+            print(f"{name}: OK")
+    return success
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -221,6 +262,11 @@ def parse_args(argv=None):
     mode.add_argument("--live", action="store_true", help="Repeat scans until Ctrl+C")
     mode.add_argument(
         "--backfill", action="store_true", help="Collect completed UTC days"
+    )
+    mode.add_argument(
+        "--check-access",
+        action="store_true",
+        help="Check that GITHUB_TOKEN can read workflow runs and deployments",
     )
     parser.add_argument("--start", type=date.fromisoformat)
     parser.add_argument("--end", type=date.fromisoformat)
@@ -258,6 +304,8 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
+    if args.check_access:
+        return 0 if check_access() else 1
     try:
         with state.polling_lock():
             if args.backfill:
